@@ -35,7 +35,7 @@ jobs:
           python-version: "3.12"
       - name: Tokenizer parity with Hugging Face on WikiText-2 (test/valid/train)
         run: |
-          pip install tokenizers
+          pip install tokenizers==0.22.2
           for s in test valid train; do
             ./build/ni_tokenize data/model-f16.gguf data/wikitext-2-raw/wiki.$s.raw > ids_$s.txt
             python scripts/check_tokenizer.py --tokenizer-json data/tokenizer.json --text data/wikitext-2-raw/wiki.$s.raw --ids ids_$s.txt --out tok_$s.json
