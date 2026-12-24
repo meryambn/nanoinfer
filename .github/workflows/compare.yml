@@ -1,0 +1,56 @@
+# nanoinfer vs llama.cpp on the same runner, model file and text: perplexity / KL divergence parity
+# and throughput. llama.cpp quantises the same F16 GGUF with --pure (every tensor the same type).
+name: compare-llamacpp
+on:
+  workflow_dispatch:
+    inputs:
+      chunks:
+        default: "64"
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Data
+        run: |
+          mkdir -p data && cd data
+          curl -sfL -o model-f16.gguf https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-f16.gguf
+          curl -sfL -o wt2.zip https://huggingface.co/datasets/ggml-org/ci/resolve/main/wikitext-2-raw-v1.zip && unzip -q wt2.zip
+      - name: Build nanoinfer
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNI_NATIVE=ON && cmake --build build -j 4
+      - name: Build llama.cpp v1.2.0 (CPU)
+        run: |
+          git clone -q --depth 1 --branch v1.2.0 https://github.com/ggml-org/llama.cpp
+          cmake -S llama.cpp -B llama.cpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DLLAMA_CURL=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF > /dev/null
+          cmake --build llama.cpp/build -j 4 --target llama-perplexity llama-quantize llama-bench
+      - name: llama.cpp perplexity / KLD / bench
+        run: |
+          mkdir -p results && lscpu > results/cpu.txt
+          B=llama.cpp/build/bin; M=data/model-f16.gguf; T=data/wikitext-2-raw/wiki.test.raw; CH=${{ github.event.inputs.chunks }}
+          for q in Q8_0 Q4_0 Q4_1; do $B/llama-quantize --pure $M data/model-$q.gguf $q > results/quantize-$q.log 2>&1; done
+          $B/llama-perplexity -m $M -f $T -c 512 --chunks $CH -t 4 --kl-divergence-base data/base.kld > results/lcpp-F16.log 2>&1
+          for q in Q8_0 Q4_0 Q4_1; do
+            $B/llama-perplexity -m data/model-$q.gguf -f $T -c 512 --chunks $CH -t 4 --kl-divergence-base data/base.kld --kl-divergence > results/lcpp-$q.log 2>&1
+          done
+          for f in F16:$M Q8_0:data/model-Q8_0.gguf Q4_0:data/model-Q4_0.gguf Q4_1:data/model-Q4_1.gguf; do
+            $B/llama-bench -m ${f#*:} -p 512 -n 128 -t 4 -r 3 -o jsonl >> results/lcpp-bench.jsonl
+          done
+      - name: nanoinfer perplexity / KLD / bench
+        run: |
+          M=data/model-f16.gguf; T=data/wikitext-2-raw/wiki.test.raw; CH=${{ github.event.inputs.chunks }}
+          ./build/ni_ppl --model $M --text $T --plan f32 --chunks $CH --threads 4 --out results/ni-ppl.jsonl
+          for p in q8:g32 q8:g32,a8 q4:g32 q4:g32,a8 q4a:g32 q4a:g32,a8; do
+            ./build/ni_ppl --model $M --text $T --plan $p --ref f32 --chunks $CH --threads 4 --out results/ni-ppl.jsonl
+          done
+          for p in f32 q8:g32 q8:g32,a8 q4:g32 q4:g32,a8 q4a:g32,a8; do
+            for t in 1 4; do ./build/ni_bench --model $M --plan $p --threads $t --reps 3 --out results/ni-bench.jsonl; done
+          done
+          for f in F16:$M Q4_0:data/model-Q4_0.gguf; do
+            llama.cpp/build/bin/llama-bench -m ${f#*:} -p 512 -n 128 -t 1 -r 3 -o jsonl >> results/lcpp-bench.jsonl
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compare
+          path: results/

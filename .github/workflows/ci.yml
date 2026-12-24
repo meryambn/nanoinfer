@@ -1,0 +1,56 @@
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (portable AVX2) + unit tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNI_NATIVE=OFF
+          cmake --build build -j 4
+          ./build/test_nanoinfer
+      - name: Scalar fallback build + unit tests
+        run: |
+          cmake -S . -B build-scalar -DCMAKE_BUILD_TYPE=Release -DNI_PORTABLE_SCALAR=ON
+          cmake --build build-scalar -j 4 --target test_nanoinfer
+          ./build-scalar/test_nanoinfer
+      - name: Model + data (cached)
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: smollm2-135m-instruct-f16-wikitext2-v1
+      - name: Download if not cached
+        run: |
+          mkdir -p data && cd data
+          [ -f model-f16.gguf ] || curl -sfL -o model-f16.gguf https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-f16.gguf
+          [ -f tokenizer.json ] || curl -sfL -o tokenizer.json https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/resolve/main/tokenizer.json
+          [ -d wikitext-2-raw ] || { curl -sfL -o wt2.zip https://huggingface.co/datasets/ggml-org/ci/resolve/main/wikitext-2-raw-v1.zip && unzip -q wt2.zip; }
+      - name: Integration test (KV cache consistency, tokenizer round trip, greedy next token)
+        run: NI_MODEL=data/model-f16.gguf ./build/test_nanoinfer
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tokenizer parity with Hugging Face on WikiText-2 (test/valid/train)
+        run: |
+          pip install tokenizers
+          for s in test valid train; do
+            ./build/ni_tokenize data/model-f16.gguf data/wikitext-2-raw/wiki.$s.raw > ids_$s.txt
+            python scripts/check_tokenizer.py --tokenizer-json data/tokenizer.json --text data/wikitext-2-raw/wiki.$s.raw --ids ids_$s.txt --out tok_$s.json
+            python -c "import json,sys; d=json.load(open('tok_$s.json')); sys.exit(0 if d['identical'] else 1)"
+          done
+      - name: Perplexity smoke test (4 chunks)
+        run: ./build/ni_ppl --model data/model-f16.gguf --text data/wikitext-2-raw/wiki.test.raw --plan q8:g32 --ref f32 --chunks 4 --out smoke.json
+      - name: Lint Python
+        run: pip install ruff && ruff check scripts
+  windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build + unit tests (MSVC)
+        run: |
+          cmake -S . -B build
+          cmake --build build --config Release -j 4
+          ./build/Release/test_nanoinfer.exe

@@ -1,0 +1,14 @@
+[project]
+name = "nanoinfer-tools"
+version = "0.1.0"
+description = "Analysis scripts for nanoinfer (C++ LLM inference engine)"
+requires-python = ">=3.10"
+dependencies = ["numpy", "matplotlib", "tokenizers"]
+
+[tool.ruff]
+line-length = 132
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E731", "B905", "E501"]
