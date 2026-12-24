@@ -1,0 +1,14 @@
+\begin{tabular}{lrrrrr}
+\toprule
+Tensor class & params \% & KL (only it int4) & share of sum \% & KL (all but it int4) & KL removed \% \\
+\midrule
+embed & 21.1 & 0.0907 & 30 & 0.2343 & 31 \\
+attn\_q & 7.4 & 0.0134 & 4 & 0.3179 & 6 \\
+attn\_k & 2.5 & 0.0118 & 4 & 0.3151 & 7 \\
+attn\_v & 2.5 & 0.0485 & 16 & 0.2593 & 23 \\
+attn\_output & 7.4 & 0.0106 & 4 & 0.3292 & 2 \\
+ffn\_gate & 19.7 & 0.0207 & 7 & 0.3073 & 9 \\
+ffn\_up & 19.7 & 0.0454 & 15 & 0.2870 & 15 \\
+ffn\_down & 19.7 & 0.0602 & 20 & 0.2758 & 18 \\
+\bottomrule
+\end{tabular}

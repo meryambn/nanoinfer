@@ -32,7 +32,10 @@ def main():
         f"(Unicode {unicodedata.unidata_version}). Do not edit.\n"
         "#pragma once\n#include <cstdint>\n\nnamespace nanoinfer {\n\n"
         "struct CodepointRange {\n  uint32_t lo, hi;\n};\n\n"
-        + fmt("kLetterRanges", letters) + "\n" + fmt("kNumberRanges", numbers) + "\n}  // namespace nanoinfer\n"
+        + fmt("kLetterRanges", letters)
+        + "\n"
+        + fmt("kNumberRanges", numbers)
+        + "\n}  // namespace nanoinfer\n"
     )
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "include/nanoinfer/unicode_data.hpp")
     out.write_text(src, encoding="utf-8")

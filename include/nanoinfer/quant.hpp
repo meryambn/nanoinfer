@@ -248,27 +248,56 @@ inline QTensor quantize(const float* w, int64_t rows, int64_t cols, QType type, 
 }
 
 inline void dequant_row(const QTensor& t, int64_t r, float* out) {
+  // One scale lookup per group (groups are whole 32-blocks), so the inner loops vectorise; this is
+  // the hot path of weight-only decoding, where a dequantised row is used for a single token.
   const int64_t cols = t.cols, G = t.groups_per_row(), g = t.group;
   switch (t.type) {
     case QType::F32: std::memcpy(out, t.f.data() + r * cols, static_cast<size_t>(cols) * 4); return;
     case QType::Q8:
-      for (int64_t i = 0; i < cols; ++i) out[i] = t.scale[r * G + i / g] * static_cast<float>(t.q8[r * cols + i]);
+      for (int64_t k = 0; k < G; ++k) {
+        const float s = t.scale[r * G + k];
+        const int8_t* q = t.q8.data() + r * cols + k * g;
+        float* o = out + k * g;
+        for (int64_t i = 0; i < g; ++i) o[i] = s * static_cast<float>(q[i]);
+      }
       return;
     default: {
       const uint8_t* p = t.q4.data() + r * cols / 2;
-      for (int64_t b = 0; b < cols / 32; ++b)
-        for (int j = 0; j < 16; ++j) {
-          uint8_t byte = p[b * 16 + j];
-          int64_t i0 = b * 32 + j, i1 = i0 + 16;
-          float s0 = t.scale[r * G + i0 / g], s1 = t.scale[r * G + i1 / g];
-          if (t.type == QType::Q4A) {
-            out[i0] = t.minv[r * G + i0 / g] + s0 * static_cast<float>(byte & 15);
-            out[i1] = t.minv[r * G + i1 / g] + s1 * static_cast<float>(byte >> 4);
-          } else {
-            out[i0] = s0 * static_cast<float>((byte & 15) - 8);
-            out[i1] = s1 * static_cast<float>((byte >> 4) - 8);
+      const bool asym = t.type == QType::Q4A;
+      for (int64_t b = 0; b < cols / 32; ++b) {
+        const int64_t k = r * G + (b * 32) / g;
+        const float s = t.scale[k], mn = asym ? t.minv[k] : 0.f;
+        const int off = asym ? 0 : 8;
+        const uint8_t* pb = p + b * 16;
+        float* o = out + b * 32;
+#ifdef NI_AVX2
+        const __m128i bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pb));
+        const __m128i m4 = _mm_set1_epi8(0x0F);
+        const __m128i nib[2] = {_mm_and_si128(bytes, m4), _mm_and_si128(_mm_srli_epi16(bytes, 4), m4)};
+        const __m256i voff = _mm256_set1_epi32(off);
+        const __m256 vs = _mm256_set1_ps(s), vmn = _mm256_set1_ps(mn);
+        for (int h = 0; h < 2; ++h)
+          for (int q = 0; q < 2; ++q) {
+            __m128i src = q ? _mm_srli_si128(nib[h], 8) : nib[h];
+            __m256 f = _mm256_cvtepi32_ps(_mm256_sub_epi32(_mm256_cvtepu8_epi32(src), voff));
+            __m256 v = _mm256_mul_ps(vs, f);
+            if (asym) v = _mm256_add_ps(vmn, v);
+            _mm256_storeu_ps(o + h * 16 + q * 8, v);
+          }
+        continue;
+#endif
+        if (asym) {
+          for (int j = 0; j < 16; ++j) {
+            o[j] = mn + s * static_cast<float>(pb[j] & 15);
+            o[j + 16] = mn + s * static_cast<float>(pb[j] >> 4);
+          }
+        } else {
+          for (int j = 0; j < 16; ++j) {
+            o[j] = s * static_cast<float>((pb[j] & 15) - off);
+            o[j + 16] = s * static_cast<float>((pb[j] >> 4) - off);
           }
         }
+      }
     }
   }
 }

@@ -177,6 +177,34 @@ def main() -> None:
         )
         print(f"sum of single-class KLs {tot_only:.4f} vs all-int4 KL {full['kl']:.4f}")
 
+    # ---- weight-space error vs output KL for the clipping search (from scripts/weight_error.py)
+    we_path = T / "weight_error.json"
+    if we_path.exists():
+        we = json.load(open(we_path))
+        cls_of = {"embed": "token_embd"}
+        wlines = []
+        for g in ["g32", "g64", "row"]:
+            agg = {k: 0.0 for k in ("q4", "q4c", "q4_top", "q4c_top")}
+            for c in CLASSES:
+                e = we[f"{cls_of.get(c, c)}/{g}"]
+                w = PARAMS[c] / TOTAL
+                agg["q4"] += w * e["q4"]["rel_err"]
+                agg["q4c"] += w * e["q4c"]["rel_err"]
+                agg["q4_top"] += w * e["q4"]["rel_err_top1pct"]
+                agg["q4c_top"] += w * e["q4c"]["rel_err_top1pct"]
+            if f"q4:{g}" in S and f"q4c:{g}" in S:
+                wlines.append(
+                    f"{g} & {100 * agg['q4']:.2f} & {100 * agg['q4c']:.2f} & {100 * agg['q4_top']:.2f} & "
+                    f"{100 * agg['q4c_top']:.2f} & {S[f'q4:{g}']['kl']:.3f} & {S[f'q4c:{g}']['kl']:.3f} \\\\"
+                )
+        tex_table(
+            T / "clip.tex",
+            "Group & \\multicolumn{2}{c}{rel. error \\%} & \\multicolumn{2}{c}{rel. error, top 1\\% \\%} & "
+            "\\multicolumn{2}{c}{KL} \\\\\n & absmax & clip & absmax & clip & absmax & clip",
+            wlines,
+            "lrrrrrr",
+        )
+
     json.dump(
         {k: {kk: vv for kk, vv in v.items() if not kk.startswith("chunk_")} for k, v in S.items()},
         open(T / "summary.json", "w"),
