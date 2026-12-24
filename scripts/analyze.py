@@ -257,14 +257,20 @@ def main() -> None:
             return None
 
         xl = []
-        for fmt, mine in [("f16", "f32"), ("Q8_0", "q8:g32,a8"), ("Q4_0", "q4:g32,a8"), ("Q4_1", "q4a:g32,a8")]:
+        # nanoinfer: best of its weight-only and int8-activation kernels for each format and column
+        pairs = [
+            ("f16", "f32", ["f32"]),
+            ("Q8_0", "q8:g32", ["q8:g32", "q8:g32,a8"]),
+            ("Q4_0", "q4:g32", ["q4:g32", "q4:g32,a8"]),
+            ("Q4_1", "q4a:g32", ["q4a:g32", "q4a:g32,a8"]),
+        ]
+        for fmt, name, cands in pairs:
             for t in sorted({r["threads"] for r in nib}):
-                n = next((r for r in nib if r["plan"] == mine and r["threads"] == t), None)
+                rs = [r for r in nib if r["plan"] in cands and r["threads"] == t]
                 lp, lt = lc_tps(fmt, t, "pp"), lc_tps(fmt, t, "tg")
-                if n and lp and lt:
-                    xl.append(
-                        f"{label(fmt)} / {label(mine)} & {t} & {lp:.0f} & {n['pp_tps']:.0f} & {lt:.1f} & {n['tg_tps']:.1f} \\\\"
-                    )
+                if rs and lp and lt:
+                    npp, ntg = max(r["pp_tps"] for r in rs), max(r["tg_tps"] for r in rs)
+                    xl.append(f"{label(fmt)} / {label(name)} & {t} & {lp:.0f} & {npp:.0f} & {lt:.1f} & {ntg:.1f} \\\\")
         tex_table(
             T / "speed_vs_llamacpp.tex",
             "Format & thr. & pp512 llama.cpp & pp512 nanoinfer & tg128 llama.cpp & tg128 nanoinfer",

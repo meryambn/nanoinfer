@@ -1,0 +1,12 @@
+{"system":"nanoinfer","plan":"f32","threads":1,"pp":512,"tg":128,"pp_tps":186.116,"tg_tps":22.0655,"weight_mb":268.96,"bpw":16}
+{"system":"nanoinfer","plan":"f32","threads":4,"pp":512,"tg":128,"pp_tps":303.65,"tg_tps":46.2469,"weight_mb":268.96,"bpw":16}
+{"system":"nanoinfer","plan":"q8:g32","threads":1,"pp":512,"tg":128,"pp_tps":199.014,"tg_tps":39.3353,"weight_mb":142.885,"bpw":8.5}
+{"system":"nanoinfer","plan":"q8:g32","threads":4,"pp":512,"tg":128,"pp_tps":363.416,"tg_tps":61.4666,"weight_mb":142.885,"bpw":8.5}
+{"system":"nanoinfer","plan":"q8:g32,a8","threads":1,"pp":512,"tg":128,"pp_tps":82.2065,"tg_tps":54.3315,"weight_mb":142.885,"bpw":8.5}
+{"system":"nanoinfer","plan":"q8:g32,a8","threads":4,"pp":512,"tg":128,"pp_tps":140.012,"tg_tps":83.7162,"weight_mb":142.885,"bpw":8.5}
+{"system":"nanoinfer","plan":"q4:g32","threads":1,"pp":512,"tg":128,"pp_tps":195.533,"tg_tps":43.8107,"weight_mb":75.6449,"bpw":4.5}
+{"system":"nanoinfer","plan":"q4:g32","threads":4,"pp":512,"tg":128,"pp_tps":360.614,"tg_tps":70.5778,"weight_mb":75.6449,"bpw":4.5}
+{"system":"nanoinfer","plan":"q4:g32,a8","threads":1,"pp":512,"tg":128,"pp_tps":78.437,"tg_tps":59.8045,"weight_mb":75.6449,"bpw":4.5}
+{"system":"nanoinfer","plan":"q4:g32,a8","threads":4,"pp":512,"tg":128,"pp_tps":135.387,"tg_tps":88.9787,"weight_mb":75.6449,"bpw":4.5}
+{"system":"nanoinfer","plan":"q4a:g32,a8","threads":1,"pp":512,"tg":128,"pp_tps":80.4066,"tg_tps":61.0358,"weight_mb":84.0499,"bpw":5}
+{"system":"nanoinfer","plan":"q4a:g32,a8","threads":4,"pp":512,"tg":128,"pp_tps":136.749,"tg_tps":86.5012,"weight_mb":84.0499,"bpw":5}

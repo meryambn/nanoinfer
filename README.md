@@ -62,6 +62,11 @@ Speed on a laptop (Intel Core Ultra 9 185H, 8 threads), in tokens/s:
 | q8, groups of 32 | 969 | 124 |
 | q4, groups of 32 | 770 | 141 |
 
+Against llama.cpp on the same cloud runner (Xeon Platinum 8370C, 4 threads), llama.cpp is 1.5–2.6×
+faster. For example, the 4-bit format generates 233 tokens/s in llama.cpp and 89 in nanoinfer. That is
+expected for a 1,600-line engine with AVX2 kernels and no hand-tuned register blocking. The point of
+nanoinfer is to measure where quantisation error comes from, not to compete on speed.
+
 ## Build, test, run
 
 ```bash

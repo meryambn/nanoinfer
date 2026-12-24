@@ -1,11 +1,11 @@
-0.00.106.026 I cmn          init: llama threadpool init, n_threads = 4
-0.00.115.325 I 
-0.00.115.508 I system_info: n_threads = 4 (n_threads_batch = 4) / 4 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | AVX512_BF16 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
-0.00.115.599 I perplexity: saving all logits to data/base.kld
-0.00.115.606 I perplexity: tokenizing the input ..
-0.00.313.171 I perplexity: tokenization took 197.553 ms
-0.00.313.257 I perplexity: calculating perplexity over 64 chunks, n_ctx=512, batch_size=2048, n_seq=4
-0.01.899.663 I perplexity: 1.57 seconds per pass - ETA 0.42 minutes
+0.00.142.919 I cmn          init: llama threadpool init, n_threads = 4
+0.00.157.573 I 
+0.00.157.686 I system_info: n_threads = 4 (n_threads_batch = 4) / 4 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
+0.00.157.751 I perplexity: saving all logits to data/base.kld
+0.00.157.757 I perplexity: tokenizing the input ..
+0.00.440.638 I perplexity: tokenization took 282.873 ms
+0.00.440.828 I perplexity: calculating perplexity over 64 chunks, n_ctx=512, batch_size=2048, n_seq=4
+0.03.644.972 I perplexity: 3.18 seconds per pass - ETA 0.83 minutes
 [1]10.4271,[2]16.8482,[3]17.6475,[4]17.8643,[5]17.7708,[6]17.7948,[7]18.2891,[8]19.1126,[9]20.4940,[10]20.9497,[11]21.0506,[12]21.3094,[13]21.3587,[14]22.0164,[15]22.4059,[16]22.6773,[17]21.4092,[18]21.6262,[19]21.9819,[20]22.1630,[21]21.8486,[22]21.5352,[23]20.8933,[24]20.4775,[25]19.8258,[26]19.3363,[27]18.7593,[28]18.7711,[29]18.3916,[30]18.0177,[31]18.0754,[32]18.0011,[33]18.1687,[34]18.2644,[35]18.4275,[36]18.5564,[37]18.7359,[38]18.8830,[39]18.8521,[40]18.7859,[41]18.7761,[42]18.7902,[43]18.8907,[44]18.8856,[45]18.7415,[46]18.8508,[47]18.7035,[48]18.9600,[49]19.0921,[50]18.8020,[51]18.8439,[52]18.7944,[53]18.8150,[54]18.8052,[55]18.8385,[56]18.8296,[57]18.8996,[58]18.7696,[59]18.7946,[60]18.8509,[61]18.8577,[62]18.8714,[63]18.8726,[64]18.9502,
-0.26.139.076 I Final estimate: PPL = 18.9502 +/- 0.43836
+0.52.863.010 I Final estimate: PPL = 18.9502 +/- 0.43836
 

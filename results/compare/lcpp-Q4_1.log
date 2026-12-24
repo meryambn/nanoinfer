@@ -1,8 +1,8 @@
-0.00.090.429 I cmn          init: llama threadpool init, n_threads = 4
-0.00.098.668 I 
-0.00.098.834 I system_info: n_threads = 4 (n_threads_batch = 4) / 4 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | AVX512_BF16 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
-0.00.107.237 I kl_divergence: computing over 64 chunks, n_ctx=512, batch_size=2048, n_seq=4
-0.04.196.550 I kl_divergence: 4.09 seconds per pass - ETA 1.08 minutes
+0.00.129.480 I cmn          init: llama threadpool init, n_threads = 4
+0.00.142.464 I 
+0.00.142.566 I system_info: n_threads = 4 (n_threads_batch = 4) / 4 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
+0.00.153.428 I kl_divergence: computing over 64 chunks, n_ctx=512, batch_size=2048, n_seq=4
+0.08.610.049 I kl_divergence: 8.46 seconds per pass - ETA 2.25 minutes
 
 chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
    1      13.0425 ±    2.5103       0.22381 ±    0.05199       0.25338 ±    0.02479    14.777 ±  1.421 %    76.863 ±  2.646 %

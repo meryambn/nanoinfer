@@ -159,6 +159,16 @@ Table~\ref{tab:speed} shows the two regimes of inference on a CPU. Generation pr
 
 Dequantisation cost was also the source of the largest performance bug we hit. A first version looked up the group scale with an integer division for every weight; prompt processing hid the cost, but weight-only int8 generation ran at 2.2 tokens/s, twelve times slower than f32. Hoisting the lookup to one per group and unpacking int4 with AVX2 produced bit-identical outputs and a 15-fold speed-up of generation. Quantisation formats are only as fast as their kernels.
 
+\begin{table}[t]
+\centering
+\small
+\input{tables/speed_vs_llamacpp.tex}
+\caption{Throughput in tokens/s of llama.cpp and \texttt{nanoinfer} on the same GitHub runner (Intel Xeon Platinum 8370C), best of 3, 1 or 4 threads. For \texttt{nanoinfer}, each cell is the faster of the weight-only and int8-activation kernels for that format.}
+\label{tab:speed-llamacpp}
+\end{table}
+
+Table~\ref{tab:speed-llamacpp} puts these numbers in context. On the same machine, llama.cpp is 1.7--2.4 times faster at prompt processing and 1.5--2.6 times faster at generation; for example, the 4-bit format generates 233 tokens/s with llama.cpp and 89 with \texttt{nanoinfer} on 4 threads. llama.cpp uses AVX-512 on this processor, repacks weights into interleaved layouts and blocks its kernels over registers; \texttt{nanoinfer} uses AVX2 and simple per-row loops. We did not try to close the gap: \texttt{nanoinfer} is a measurement tool, and what the study needs is that its outputs match llama.cpp's (Table~\ref{tab:parity}).
+
 \section{Limitations}
 
 We study one small model on one corpus with perplexity-based metrics; downstream task accuracy can react differently \citep{dutta2024accuracy}, and larger models are known to be more robust. We do not evaluate calibration-based methods such as GPTQ or AWQ, which address exactly the weakness of MSE clipping we identify; our point is the size of the effects in the simplest schemes that runtimes use. Speed was measured on a laptop and on shared cloud runners, where timings vary by several percent; our integer kernel is not register-blocked, which makes it slow for prompt processing.

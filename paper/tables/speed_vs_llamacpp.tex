@@ -1,0 +1,12 @@
+\begin{tabular}{lrrrrr}
+\toprule
+Format & thr. & pp512 llama.cpp & pp512 nanoinfer & tg128 llama.cpp & tg128 nanoinfer \\
+\midrule
+f16 / f32 & 1 & 334 & 186 & 38.7 & 22.1 \\
+f16 / f32 & 4 & 729 & 304 & 92.7 & 46.2 \\
+Q8\_0 / q8:g32 & 4 & 604 & 363 & 161.5 & 83.7 \\
+Q4\_0 / q4:g32 & 1 & 376 & 196 & 89.9 & 59.8 \\
+Q4\_0 / q4:g32 & 4 & 861 & 361 & 232.7 & 89.0 \\
+Q4\_1 / q4a:g32 & 4 & 278 & 137 & 171.8 & 86.5 \\
+\bottomrule
+\end{tabular}
