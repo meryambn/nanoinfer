@@ -1,0 +1,11 @@
+\begin{tabular}{lrrrrrr}
+\toprule
+Format & \multicolumn{3}{c}{llama.cpp} & \multicolumn{3}{c}{nanoinfer} \\
+ & PPL & KL & top-1 \% & PPL & KL & top-1 \% \\
+\midrule
+F16 / f32 & 18.950 & -- & -- & 18.950 & -- & -- \\
+Q8\_0 / q8:g32,a8 & 19.030 & 0.0037 & 96.0 & 19.033 & 0.0038 & 96.2 \\
+Q4\_0 / q4:g32,a8 & 26.352 & 0.3363 & 67.2 & 26.439 & 0.3389 & 66.7 \\
+Q4\_1 / q4a:g32,a8 & 25.169 & 0.2810 & 70.9 & 25.409 & 0.2916 & 70.5 \\
+\bottomrule
+\end{tabular}

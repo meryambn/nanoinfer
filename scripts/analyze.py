@@ -86,6 +86,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quality", default="results/quality.jsonl")
     ap.add_argument("--bench", default="results/bench.jsonl")
+    ap.add_argument("--compare", default="results/compare")
     ap.add_argument("--tables", default="paper/tables")
     ap.add_argument("--figures", default="paper/figures")
     a = ap.parse_args()
@@ -205,6 +206,72 @@ def main() -> None:
             "lrrrrrr",
         )
 
+    # ---- parity with llama.cpp (same 64 chunks, same runner; results/compare from compare.yml)
+    cmp_dir = Path(a.compare)
+    if (cmp_dir / "ni-ppl.jsonl").exists():
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).parent))
+        from parse_llamacpp import parse
+
+        lc = {q["type"]: q for q in (parse(f) for f in sorted(cmp_dir.glob("lcpp-*.log")))}
+        ni = {r["plan"]: r for r in (json.loads(x) for x in open(cmp_dir / "ni-ppl.jsonl"))}
+        plines = [f"F16 / f32 & {lc['F16']['ppl']:.3f} & -- & -- & {ni['f32']['ppl']:.3f} & -- & -- \\\\"]
+        for q, mine in [("Q8_0", "q8:g32,a8"), ("Q4_0", "q4:g32,a8"), ("Q4_1", "q4a:g32,a8")]:
+            if q in lc and mine in ni:
+                L, N = lc[q], ni[mine]
+                plines.append(
+                    f"{label(q)} / {label(mine)} & {L['ppl']:.3f} & {L['kl']:.4f} & {100 * L['top1']:.1f} & "
+                    f"{N['ppl']:.3f} & {N['kl']:.4f} & {100 * N['top1']:.1f} \\\\"
+                )
+        tex_table(
+            T / "parity.tex",
+            "Format & \\multicolumn{3}{c}{llama.cpp} & \\multicolumn{3}{c}{nanoinfer} \\\\\n & PPL & KL & top-1 \\% & PPL & KL & top-1 \\%",
+            plines,
+            "lrrrrrr",
+        )
+
+    # ---- speed: local grid (results/bench.jsonl) and the cross-engine run on the CI runner
+    if Path(a.bench).exists():
+        B = [json.loads(x) for x in open(a.bench)]
+        plans = list(dict.fromkeys(r["plan"] for r in B))
+        ths = sorted({r["threads"] for r in B})
+        slines = []
+        for p in plans:
+            cells = []
+            for t in ths:
+                r = next((x for x in B if x["plan"] == p and x["threads"] == t), None)
+                cells.append(f"{r['pp_tps']:.0f} & {r['tg_tps']:.1f}" if r else "-- & --")
+            mb = next(x["weight_mb"] for x in B if x["plan"] == p)
+            slines.append(f"{label(p)} & {mb:.0f} & " + " & ".join(cells) + " \\\\")
+        head = "Plan & MB & " + " & ".join(f"pp512 ({t}t) & tg128 ({t}t)" for t in ths)
+        tex_table(T / "speed.tex", head, slines, "lr" + "rr" * len(ths))
+    if (cmp_dir / "ni-bench.jsonl").exists() and (cmp_dir / "lcpp-bench.jsonl").exists():
+        nib = [json.loads(x) for x in open(cmp_dir / "ni-bench.jsonl")]
+        lcb = [json.loads(x) for x in open(cmp_dir / "lcpp-bench.jsonl")]
+
+        def lc_tps(fmt: str, t: int, kind: str) -> float | None:
+            for r in lcb:
+                if fmt in r["model_filename"] and r["n_threads"] == t and (r["n_prompt"] > 0) == (kind == "pp"):
+                    return r["avg_ts"]
+            return None
+
+        xl = []
+        for fmt, mine in [("f16", "f32"), ("Q8_0", "q8:g32,a8"), ("Q4_0", "q4:g32,a8"), ("Q4_1", "q4a:g32,a8")]:
+            for t in sorted({r["threads"] for r in nib}):
+                n = next((r for r in nib if r["plan"] == mine and r["threads"] == t), None)
+                lp, lt = lc_tps(fmt, t, "pp"), lc_tps(fmt, t, "tg")
+                if n and lp and lt:
+                    xl.append(
+                        f"{label(fmt)} / {label(mine)} & {t} & {lp:.0f} & {n['pp_tps']:.0f} & {lt:.1f} & {n['tg_tps']:.1f} \\\\"
+                    )
+        tex_table(
+            T / "speed_vs_llamacpp.tex",
+            "Format & thr. & pp512 llama.cpp & pp512 nanoinfer & tg128 llama.cpp & tg128 nanoinfer",
+            xl,
+            "lrrrrr",
+        )
+
     json.dump(
         {k: {kk: vv for kk, vv in v.items() if not kk.startswith("chunk_")} for k, v in S.items()},
         open(T / "summary.json", "w"),
@@ -220,19 +287,27 @@ def main() -> None:
     # Figure 1: bits per weight vs KL for the format grid
     fig, ax = plt.subplots(figsize=(4.6, 3.0))
     colors = {"q8": "#4C72B0", "q4": "#DD8452", "q4c": "#55A868", "q4a": "#C44E52"}
+    offs = {"q8": (4, 2), "q4": (-16, -10), "q4c": (4, 3), "q4a": (4, -10)}
     for p in fmt_plans[1:]:
         fam = p.split(":")[0]
         s = S[p]
         ax.errorbar(
             s["bpw"], s["kl"], yerr=[[s["kl"] - s["kl_ci"][0]], [s["kl_ci"][1] - s["kl"]]], fmt="o", color=colors[fam], ms=4
         )
-        ax.annotate(p.split(":")[1], (s["bpw"], s["kl"]), textcoords="offset points", xytext=(4, 2), fontsize=7)
+        ax.annotate(
+            p.split(":")[1], (s["bpw"], s["kl"]), textcoords="offset points", xytext=offs[fam], fontsize=7, color=colors[fam]
+        )
+    mixed = [m for m in ["q4c:g32,embed=q8", "q4c:g32,embed=q8,attn_v=q8,ffn_down=q8"] if m in S]
+    for m in mixed:
+        ax.plot(S[m]["bpw"], S[m]["kl"], "*", color="black", ms=8)
     for fam, c in colors.items():
         ax.plot([], [], "o", color=c, label=fam)
+    if mixed:
+        ax.plot([], [], "*", color="black", ms=8, label="mixed")
     ax.set_yscale("log")
     ax.set_xlabel("storage bits per weight (fp16 scales)")
     ax.set_ylabel("KL(f32 || quantised), nats/token")
-    ax.legend(frameon=False, ncol=4, loc="upper center", bbox_to_anchor=(0.5, 1.15))
+    ax.legend(frameon=False, ncol=5, loc="upper center", bbox_to_anchor=(0.5, 1.15))
     fig.tight_layout()
     fig.savefig(F / "bpw_kl.pdf")
     plt.close(fig)
@@ -242,7 +317,9 @@ def main() -> None:
         x = np.arange(len(sens))
         ax.bar(x - 0.2, [s["only_kl"] for s in sens], 0.4, label="only this class int4", color="#DD8452")
         ax.bar(x + 0.2, [s["share"] * full["kl"] for s in sens], 0.4, label="parameter share x all-int4 KL", color="#BBBBBB")
-        ax.set_xticks(x, [s["cls"].replace("attn_", "").replace("ffn_", "ffn.") for s in sens], rotation=30)
+        ax.set_xticks(
+            x, [s["cls"].replace("attn_output", "attn.out").replace("attn_", "").replace("ffn_", "ffn.") for s in sens], rotation=30
+        )
         ax.set_ylabel("KL, nats/token")
         ax.legend(frameon=False, fontsize=7)
         fig.tight_layout()

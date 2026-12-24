@@ -1,0 +1,173 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\title{\textbf{Where Does Quantisation Error Come From in a Small Language Model?\\A Study with a From-Scratch C++ Inference Engine}}
+\author{Meriem Benalia\\
+\small University of Science and Technology Houari Boumediene (USTHB), Algiers, Algeria}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Small language models are the ones most likely to run on laptops, phones and embedded boards, and they are also the ones quantisation hurts most. We built \texttt{nanoinfer}, a dependency-free C++20 inference engine for Llama-architecture models with a GGUF loader, a byte-level BPE tokenizer whose output is identical to the Hugging Face reference on all 3.1M tokens of WikiText-2, int8/int4 group quantisation and AVX2 integer kernels. Its unquantised perplexity matches llama.cpp to three decimals. We use the engine to take apart the quantisation error of SmolLM2-135M, measuring the KL divergence from the full-precision model over 32,640 WikiText-2 tokens, with paired bootstrap confidence intervals. Int8 with groups of 32 is essentially lossless (KL 0.0014 nats/token, +0.2\% perplexity), while every 4-bit format costs 32--40\% perplexity even with groups of 32, and per-row scaling more than doubles it. Choosing the clipping range to minimise weight reconstruction error, a common refinement, lowers weight error by 8--27\% but raises the error of the largest 1\% of weights 3--7-fold, and makes the model \emph{worse} for groups of 64 (+0.045 KL) and per-row scales (+0.67 KL). At equal storage, smaller symmetric groups beat asymmetric formats. Quantising one tensor class at a time shows that the tied embedding/output matrix and the attention value projection carry far more error than their parameter share (30\% and 16\% of the single-class error from 21\% and 2.5\% of the weights), and that the errors of the eight classes add up almost linearly (89\%). Keeping those two classes and the FFN down-projection at 8 bits cuts the KL divergence by 69\% for 1.7 extra bits per weight. Int8 activations and an int8 KV cache add little error on top of 4-bit weights. Code, tests and raw per-chunk results are public.
+\end{abstract}
+
+\section{Introduction}
+
+Quantisation is what makes language models fit on consumer hardware. Methods such as LLM.int8() \citep{dettmers2022llmint8}, GPTQ \citep{frantar2023gptq}, AWQ \citep{lin2024awq} and SmoothQuant \citep{xiao2023smoothquant} were developed and evaluated mostly on models with billions of parameters, and \citet{dettmers2023kbit} found 4-bit precision to be the sweet spot for such models. Small models (100M--1B parameters), which are the realistic choice for on-device assistants, have less redundancy, and the common experience is that they degrade much more. Runtimes such as llama.cpp \citep{llamacpp} offer dozens of quantisation formats, but the question a practitioner faces with a small model, \emph{which part of the error comes from where}, is rarely answered.
+
+We answer it for SmolLM2-135M \citep{allal2025smollm2} with an inference engine written from scratch, which gives control over every format and every tensor. We measure error as the KL divergence between the next-token distributions of the full-precision and quantised models, which is more sensitive than perplexity and does not let errors cancel out \citep{dutta2024accuracy}, and pair all comparisons on the same tokens.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+\item \texttt{nanoinfer}, about 1,600 lines of C++20 (plus a generated Unicode table) with no dependencies: GGUF parsing, an exact GPT-2-style BPE tokenizer, a Llama forward pass with grouped-query attention and a KV cache, group-wise int8/int4 formats with weight-only and integer (int8-activation) kernels, and perplexity, KL and speed tools. Its outputs agree with Hugging Face \texttt{tokenizers} and with llama.cpp (Section~\ref{sec:engine}).
+\item A decomposition of 4-bit error by group size, scale rule and tensor class, with paired confidence intervals (Section~\ref{sec:results}).
+\item Evidence that MSE-optimal clipping, which lowers weight reconstruction error, increases model error because it sacrifices the largest weights (Section~\ref{sec:clip}).
+\item A mixed-precision recipe for small models derived from the sensitivity analysis (Section~\ref{sec:mixed}).
+\end{enumerate}
+
+\section{Background}
+
+\paragraph{Group-wise quantisation.} A weight matrix is split along its input dimension into groups of $g$ consecutive weights that share a scale (and, for asymmetric formats, an offset). Symmetric 4-bit quantisation maps a group to integers in $[-8,7]$ with scale $s = m/{-8}$, where $m$ is the weight of largest magnitude, so that $m$ is represented exactly; llama.cpp calls this Q4\_0 with $g=32$. Asymmetric quantisation stores a minimum and a scale and maps to $[0,15]$ (Q4\_1). Smaller groups adapt better to local ranges but store more scales: with fp16 scales, $g=32$ costs 0.5 extra bits per weight. Per-row scaling ($g$ equal to the row length) is the cheapest. Weight-only schemes dequantise weights to floating point before the dot product; integer schemes also quantise activations to int8 per block and use integer dot products \citep{jacob2018quantization}.
+
+\paragraph{Outliers.} Large language models have a few large weights and activation channels whose accuracy matters disproportionately \citep{dettmers2022llmint8,xiao2023smoothquant,lin2024awq}. Clipping, which shrinks the quantisation range to reduce rounding error for the bulk of the weights at the cost of saturating the largest ones, trades the two off.
+
+\section{The nanoinfer engine}
+\label{sec:engine}
+
+\paragraph{Model.} The forward pass implements the Llama architecture \citep{touvron2023llama}: RMSNorm, rotary position embeddings \citep{su2024roformer} applied to adjacent pairs (the GGUF convention), grouped-query attention \citep{ainslie2023gqa} with a KV cache, SwiGLU feed-forward layers \citep{shazeer2020glu} and tied input/output embeddings. SmolLM2-135M has 30 layers, model width 576, 9 query heads and 3 KV heads of dimension 64, FFN width 1,536 and a vocabulary of 49,152 tokens (134.5M parameters).
+
+\paragraph{Tokenizer.} The tokenizer reads the vocabulary and merges from the GGUF metadata and implements byte-level BPE \citep{sennrich2016bpe,radford2019gpt2} with the GPT-2 pre-tokenisation pattern (a hand-written scanner with generated Unicode letter and number tables), digit splitting and special tokens. On the WikiText-2 test, validation and training files (303,415, 266,981 and 2,556,148 tokens) its output is identical to Hugging Face \texttt{tokenizers}; CI checks this on every commit. The two mismatches we found during development were both in the digit splitter, where Hugging Face treats every Unicode numeric code point (for example ``\textonehalf'') as a digit.
+
+\paragraph{Quantisation.} A \emph{plan} such as \texttt{q4c:g32,embed=q8,attn\_v=f32,a8,kv8} gives a default format and group size, per-class overrides, and switches for int8 activations and an int8 KV cache. Formats: \textbf{q8} (symmetric int8, scale $=$ absmax$/127$), \textbf{q4} (symmetric int4, scale $= m/{-8}$ as in Q4\_0), \textbf{q4c} (q4 with a clipping search: 12 shrink factors of the range from 0.97 to 0.64, each followed by a least-squares refit of the scale, keeping the one with the lowest squared error), and \textbf{q4a} (asymmetric int4 with minimum and scale, as Q4\_1). Storage is counted with fp16 scales, as in GGUF. The weight-only path dequantises a row and uses a register-blocked fp32 kernel (2 rows $\times$ 4 tokens, AVX2/FMA). The \textbf{a8} path quantises activations to int8 per 32-block and computes integer dot products with \texttt{maddubs}, as llama.cpp does for Q4\_0 and Q8\_0. The \textbf{kv8} option stores each cached key and value vector as int8 with one scale per head.
+
+\paragraph{Correctness.} Unit tests check fp16 conversion, quantisation bounds, the integer kernels against a scalar reference, plan parsing, pre-tokenisation and the thread pool. An integration test on the real model checks that batched and incremental decoding give the same logits (maximum difference below $10^{-3}$) and that the model completes ``The capital of Italy is'' with ``Rome''. On the same 64 WikiText-2 chunks, \texttt{nanoinfer} and llama.cpp give the same full-precision perplexity (18.950 against 18.950), and the matching quantised formats agree within 0.011 nats/token of KL (Table~\ref{tab:parity}). The small remaining differences come from llama.cpp storing scales in fp16, while we keep them in fp32 and only count them as fp16.
+
+\begin{table}[h]
+\centering
+\small
+\input{tables/parity.tex}
+\caption{Agreement with llama.cpp on the first 64 chunks of WikiText-2 test (512-token context, second half of each chunk scored). Both engines quantise activations to int8 for these formats. KL is measured against each engine's own full-precision model.}
+\label{tab:parity}
+\end{table}
+
+\section{Setup}
+
+We evaluate on the WikiText-2 test set \citep{merity2017wikitext} with the llama.cpp perplexity protocol: non-overlapping chunks of 512 tokens, without a BOS token (the model's tokenizer does not add one), scoring the predictions for the second half of each chunk. We use the first 128 chunks, which gives 32,640 scored tokens. The reference is the fp16 checkpoint computed in fp32 (perplexity 19.240). For every plan we report perplexity, the mean KL divergence $\mathrm{KL}(p_{\text{ref}}\,\|\,p_{\text{quant}})$ per token, and top-1 agreement with the reference. Because every plan is evaluated on the same chunks in the same process as the reference, we compute paired 95\% confidence intervals by bootstrapping the 128 chunks (10,000 resamples) \citep{efron1993bootstrap}, for the perplexity ratio and for differences in KL between plans. The quality grid has 36 plans and ran on a laptop CPU (Intel Core Ultra 9 185H) in a Linux container.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Formats and group size}
+
+\begin{table}[t]
+\centering
+\small
+\input{tables/formats.tex}
+\caption{Weight-only formats on WikiText-2 (128 chunks, 32,640 tokens). $\Delta$PPL: perplexity change relative to f32 with a paired bootstrap 95\% CI. KL in nats/token. Bits per weight count scales and minima as fp16.}
+\label{tab:formats}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/bpw_kl.pdf}
+\caption{Storage cost against KL divergence (log scale) for all weight-only formats, with 95\% bootstrap intervals (smaller than the markers). Stars: the mixed-precision plans of Section~\ref{sec:mixed}.}
+\label{fig:bpw}
+\end{figure}
+
+Table~\ref{tab:formats} and Figure~\ref{fig:bpw} show a large gap between 8 and 4 bits. Int8 with groups of 32 is essentially lossless: perplexity rises by 0.2\%, the KL divergence is 0.0014 nats/token, and the top-1 prediction agrees with the reference 97.6\% of the time. Per-row int8 scales cost 2.5 times more KL but are still negligible. At 4 bits, the best symmetric format (groups of 32) raises perplexity by 40\% (KL 0.337, top-1 agreement 67.8\%). Group size dominates the outcome: going from 32 to 64 weights per group adds 32\% to the KL divergence, and a single scale per row more than doubles it again (KL 0.899, +139\% perplexity). For a 135M-parameter model, 4-bit weights are a large, not a marginal, loss.
+
+\paragraph{Symmetric or asymmetric?} The asymmetric format with groups of 32 has the lowest 4-bit error (KL 0.2845, 0.053 below q4 with CI $[-0.059, -0.047]$), but it stores both a minimum and a scale and costs 5.0 bits per weight. At equal storage (4.5 bits), asymmetric groups of 64 are clearly worse than symmetric groups of 32 (+0.055 KL, CI $[0.048, 0.061]$): spending the extra bits on finer groups helps more than spending them on offsets.
+
+\subsection{Clipping lowers weight error and raises model error}
+\label{sec:clip}
+
+\begin{table}[t]
+\centering
+\small
+\input{tables/clip.tex}
+\caption{Absmax scaling (q4) against the MSE-optimal clipping search (q4c). Relative error: $\|W-\hat W\|^2/\|W\|^2$, averaged over all tensors weighted by parameter count; ``top 1\%'': the same, restricted to the 1\% of weights with the largest magnitude in each tensor. KL from Table~\ref{tab:formats}.}
+\label{tab:clip}
+\end{table}
+
+The clipping search chooses, for each group, the scale with the lowest squared reconstruction error, which is the objective of many post-training quantisation methods. Table~\ref{tab:clip} shows what it does. It lowers the overall relative weight error by 8\% (groups of 32), 9\% (64) and 27\% (per row), as intended. But it raises the error on the 1\% largest weights by factors of 3.3, 4.3 and 7.1, because those are exactly the weights that clipping saturates. The model error follows the large weights, not the average: with groups of 32 clipping gives a small gain (KL $-0.006$, CI $[-0.010, -0.002]$), with groups of 64 it loses (+0.045, CI $[0.038, 0.052]$), and with per-row scales it is a disaster (+0.67, CI $[0.63, 0.71]$; perplexity 92.7 against 46.0). The larger the group, the more likely it contains an outlier for clipping to destroy. This agrees with the importance of outliers reported for large models \citep{dettmers2022llmint8,lin2024awq}, and shows that plain weight MSE is a poor objective for small models: an objective that weights errors by their effect on the output, as GPTQ \citep{frantar2023gptq} and AWQ \citep{lin2024awq} do, is needed.
+
+\subsection{Which tensors carry the error?}
+
+\begin{table}[t]
+\centering
+\small
+\input{tables/sensitivity.tex}
+\caption{Sensitivity by tensor class (q4, groups of 32). ``Only it int4'': all other weights in f32. ``All but it int4'': this class in f32, the rest int4; ``KL removed'' is the reduction relative to all-int4 (KL 0.337). \texttt{embed} is the tied embedding and output matrix.}
+\label{tab:sens}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/sensitivity.pdf}
+\caption{KL divergence when only one tensor class is quantised to int4 (orange), against what that class would contribute if error were proportional to parameter count (grey).}
+\label{fig:sens}
+\end{figure}
+
+We quantise one tensor class at a time to int4 with the rest in f32, and conversely keep one class in f32 with the rest in int4 (Table~\ref{tab:sens}, Figure~\ref{fig:sens}). Error is far from proportional to parameter count. The tied embedding matrix, which in this model is also the output layer, holds 21\% of the weights and produces 30\% of the summed single-class error (KL 0.091 on its own). The attention value projection holds only 2.5\% of the weights but produces 16\% (0.049), and the FFN down-projection 20\% (0.060). The query, key and attention-output projections together hold 17\% of the weights but produce 12\% of the error, and the FFN gate projection is the most robust per weight. The single-class errors sum to 0.301, 89\% of the all-int4 error, so the classes interact only weakly and the effect of a mixed plan can be predicted from single-class measurements. Keeping the embedding in f32 removes 31\% of the error, the value projection 23\% and the down-projection 18\%.
+
+A plausible reason for the value and down projections is that their outputs are written directly into the residual stream without a following non-linearity or softmax that could absorb small errors, unlike queries and keys, whose errors are damped by the softmax.
+
+\subsection{Mixed precision, activations and the KV cache}
+\label{sec:mixed}
+
+\begin{table}[t]
+\centering
+\small
+\input{tables/mixed.tex}
+\caption{An int8 KV cache and mixed-precision plans derived from Table~\ref{tab:sens}.}
+\label{tab:mixed}
+\end{table}
+
+\begin{table}[t]
+\centering
+\small
+\input{tables/act8.tex}
+\caption{Adding int8 activations (integer dot products) to weight-only quantisation.}
+\label{tab:act}
+\end{table}
+
+Guided by the sensitivity results, we keep the embedding at int8 (5.34 bits per weight on average) and then also the value and down projections (6.23 bits) on top of clipped int4 with groups of 32. The KL divergence falls from 0.331 to 0.225 and then to 0.104, a 69\% reduction for 1.7 extra bits per weight, and the perplexity increase falls from 39\% to 11.5\% (Table~\ref{tab:mixed}). The model takes 105\,MB instead of 76\,MB (int4) or 143\,MB (int8).
+
+Quantising activations to int8 adds little error on top of 4-bit weights (+0.003 KL for q4, +0.014 for q4a; Table~\ref{tab:act}), but with int8 weights it almost triples the KL divergence (0.0014 to 0.0038), so for 8-bit weights the activations become the main error source. An int8 KV cache costs 0.0005 nats/token on its own and 0.0007 on top of int4 weights, so it is a safe way to halve cache memory for long contexts.
+
+\subsection{Speed}
+
+\begin{table}[t]
+\centering
+\small
+\input{tables/speed.tex}
+\caption{Throughput in tokens/s on the laptop CPU (Intel Core Ultra 9 185H, Linux container): prompt processing of 512 tokens (pp512) and generation of 128 tokens (tg128), best of 3, for 1, 4 and 8 threads. MB: storage at the stated bits per weight (the f32 row is the fp16 checkpoint; computing in f32 keeps 538\,MB in memory).}
+\label{tab:speed}
+\end{table}
+
+Table~\ref{tab:speed} shows the two regimes of inference on a CPU. Generation processes one token per forward pass, reads every weight once per token and is limited by memory bandwidth when several threads compete for it: with 8 threads, int4 weights generate 141 tokens/s and int8 weights 124, against 74 for f32, in line with the amount of data moved. With a single thread, the cost of dequantising weights dominates instead, and weight-only int4 and int8 are only 17--19\% faster than f32; there, the integer path, which never converts weights to floating point, is fastest (51 tokens/s for q4a with int8 activations). Prompt processing reuses each dequantised weight row for up to 64 tokens and is compute-bound, so weight-only formats run as fast as f32 or faster (969 tokens/s for int8 against 725 with 8 threads), while our integer kernel, which computes one row--token dot product at a time, is about three times slower than the blocked fp32 kernel.
+
+Dequantisation cost was also the source of the largest performance bug we hit. A first version looked up the group scale with an integer division for every weight; prompt processing hid the cost, but weight-only int8 generation ran at 2.2 tokens/s, twelve times slower than f32. Hoisting the lookup to one per group and unpacking int4 with AVX2 produced bit-identical outputs and a 15-fold speed-up of generation. Quantisation formats are only as fast as their kernels.
+
+\section{Limitations}
+
+We study one small model on one corpus with perplexity-based metrics; downstream task accuracy can react differently \citep{dutta2024accuracy}, and larger models are known to be more robust. We do not evaluate calibration-based methods such as GPTQ or AWQ, which address exactly the weakness of MSE clipping we identify; our point is the size of the effects in the simplest schemes that runtimes use. Speed was measured on a laptop and on shared cloud runners, where timings vary by several percent; our integer kernel is not register-blocked, which makes it slow for prompt processing.
+
+\section{Conclusion}
+
+For a 135M-parameter model, 8-bit weights are free and 4-bit weights are not: even the best 4-bit format raises perplexity by about a third. The error concentrates in a few places, namely large groups, the largest weights, the tied embedding and the value and down projections, and it adds up almost linearly across tensor classes, which makes it predictable. Simple rules follow: use groups of 32, do not clip by weight MSE, keep the embedding, value and down projections at 8 bits. \texttt{nanoinfer} and all results are available at \url{https://github.com/meryambn/nanoinfer}.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\end{document}
